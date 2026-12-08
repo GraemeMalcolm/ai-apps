@@ -17,6 +17,7 @@ Most of the apps (with two Azure-based exceptions) are designed to run locally i
 - [Python ScriptBook](./scriptbook/)
 - [ML Lite](./ml-lite/)
 - [Python Coder (python coding sandbox)](./python-coder/)
+- [Code AId (local AI-assisted Python coding environment)](./code-aid/)
 - [C# Minor (C# coding sandbox)](http://aka.ms/c-sharp-minor)
 
 ## Transparency Notes
