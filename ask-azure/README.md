@@ -34,8 +34,12 @@ The Worker supplies Azure TTS's required application `User-Agent` header; no
 additional browser setting or credential is needed.
 
 The existing model must support the OpenAI v1 Responses API and Microsoft Learn
-remote MCP tools. As before, non-streaming voice answers also request the
-`web_search` tool. Speech requires Azure Speech recognition and the
+remote MCP tools. Both streamed text and non-streamed voice answers offer the
+`web_search` tool and Microsoft Learn MCP (`https://learn.microsoft.com/api/mcp`).
+Tool selection is automatic: the model need not search for every answer,
+especially when the app supplies sufficient context. These are request-level
+tools, not tools inherited from a separately configured Foundry agent.
+Speech requires Azure Speech recognition and the
 `en-US-ChristopherMultilingualNeural` voice. Azure must accept network traffic
 from the Worker; this does not add connectivity to private Azure endpoints.
 
@@ -138,7 +142,10 @@ from the Worker; this does not add connectivity to private Azure endpoints.
   retention requirements. Prompts, supplied context and voice audio pass through
   Cloudflare to Microsoft; Turnstile also processes verification data. Worker
   observability is disabled by default; do not add request-body or credential
-  logging.
+  logging. Completed model requests emit only web-search/MCP call counts and MCP
+  failure counts, available through `npx wrangler tail`. Tool arguments, results,
+  prompts and upstream errors are not logged. The browser intentionally receives
+  no raw tool events or tool configuration.
 
 ## Local checks and development
 

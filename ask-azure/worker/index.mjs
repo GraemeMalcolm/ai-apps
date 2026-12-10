@@ -195,6 +195,15 @@ async function responseToken(id, session, env) {
     return sign({ type: 'response', id, sid: session.sid, exp: session.exp }, env.SESSION_SECRET);
 }
 
+function reportToolUsage(response) {
+    const output = response?.output || [];
+    console.info('Model tool usage:', JSON.stringify({
+        webSearchCalls: output.filter(item => item.type === 'web_search_call').length,
+        mcpCalls: output.filter(item => item.type === 'mcp_call').length,
+        mcpFailures: output.filter(item => item.type === 'mcp_call' && (item.error || item.status === 'failed')).length
+    }));
+}
+
 function streamResponse(upstream, session, env) {
     async function* events() {
         let completed = false;
@@ -206,10 +215,14 @@ function streamResponse(upstream, session, env) {
                 } else if (event.type === 'response.refusal.delta' && typeof event.delta === 'string') {
                     yield { type: 'response.output_text.delta', delta: event.delta };
                 } else if (event.type === 'response.completed') {
+                    reportToolUsage(event.response);
                     yield { type: event.type, response: { id: await responseToken(event.response?.id, session, env) } };
                     completed = true;
                     break;
                 } else if (['error', 'response.failed', 'response.incomplete'].includes(event.type)) {
+                    reportToolUsage(event.response);
+                    console.error('Model response ended:', event.type,
+                        event.response?.incomplete_details?.reason === 'max_output_tokens' ? 'output_token_limit' : 'upstream_failure');
                     fail(502, 'The model could not finish its response. Please try again.');
                 }
             }
@@ -256,7 +269,7 @@ async function chat(request, env, config, session) {
             server_description: 'Search and fetch Microsoft documentation, and link to relevant pages.',
             server_url: 'https://learn.microsoft.com/api/mcp',
             require_approval: 'never'
-        }, ...(!body.stream ? [{ type: 'web_search' }] : [])],
+        }, { type: 'web_search' }],
         tool_choice: 'auto'
     };
     if (body.previousResponseId !== undefined && body.previousResponseId !== null) {
@@ -284,6 +297,7 @@ async function chat(request, env, config, session) {
     }
     const data = await upstream.json();
     if (filtered(data)) fail(400, 'The response was blocked by the content-safety policy.', 'content_filter');
+    reportToolUsage(data);
     if (data.status !== 'completed') fail(502, 'The model could not finish its response. Please try again.');
     const text = (data.output || []).filter(item => item.type === 'message')
         .flatMap(item => item.content || [])

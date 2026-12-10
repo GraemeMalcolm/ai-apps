@@ -181,6 +181,43 @@ test('streaming strips echoed configuration, signs continuity and preserves text
     assert.ok(!JSON.stringify(events).includes('test-deployment'));
 });
 
+test('both chat modes offer web search and MCP and log only tool counts', async t => {
+    const logs = [];
+    t.mock.method(console, 'info', (...args) => logs.push(args));
+    const result = {
+        ...completed,
+        output: [
+            { type: 'web_search_call', status: 'completed', action: { query: 'private search' } },
+            { type: 'mcp_call', status: 'completed', output: 'private tool output' },
+            { type: 'mcp_call', status: 'failed', error: 'private upstream error' },
+            ...completed.output
+        ]
+    };
+    const { send, session } = setup(t, (url, options) => {
+        const body = JSON.parse(options.body);
+        assert.ok(body.tools.some(tool => tool.type === 'web_search'));
+        assert.ok(body.tools.some(tool => tool.type === 'mcp'
+            && tool.server_url === 'https://learn.microsoft.com/api/mcp'
+            && tool.require_approval === 'never'));
+        assert.equal(body.tool_choice, 'auto');
+        return body.stream ? sse([
+            { type: 'response.output_text.delta', delta: 'Hello!' },
+            { type: 'response.completed', response: result }
+        ]) : Response.json(result);
+    });
+    const token = await session();
+    for (const stream of [false, true]) {
+        const response = await send('/chat', { input: 'Search current Azure documentation', stream }, token);
+        assert.equal(response.status, 200);
+        const text = await response.text();
+        assert.ok(text.includes('Hello!'));
+        assert.ok(!text.includes('private'));
+    }
+    assert.deepEqual(logs, Array.from({ length: 2 }, () => [
+        'Model tool usage:', JSON.stringify({ webSearchCalls: 1, mcpCalls: 2, mcpFailures: 1 })
+    ]));
+});
+
 test('propagates safe content-filter errors, stream failure and premature EOF explicitly', async t => {
     const { send, session } = setup(t);
     const token = await session();
