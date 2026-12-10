@@ -30,6 +30,8 @@ By default, speech uses the same key and the corresponding
 `https://your-resource.cognitiveservices.azure.com` origin. If your Azure Speech
 resource is separate, also configure `SPEECH_ENDPOINT` (that resource's HTTPS
 `*.cognitiveservices.azure.com` origin) and `SPEECH_KEY` as secrets.
+The Worker supplies Azure TTS's required application `User-Agent` header; no
+additional browser setting or credential is needed.
 
 The existing model must support the OpenAI v1 Responses API and Microsoft Learn
 remote MCP tools. As before, non-streaming voice answers also request the

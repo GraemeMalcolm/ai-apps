@@ -317,6 +317,7 @@ async function speech(request, env, config, path) {
         validateText(data.text, 'Speech text', 16000);
         body = `<speak version="1.0" xml:lang="en-US"><voice xml:lang="en-US" name="en-US-ChristopherMultilingualNeural">${escapeXml(data.text)}</voice></speak>`;
         headers['Content-Type'] = 'application/ssml+xml';
+        headers['User-Agent'] = 'AskAzure';
         headers['X-Microsoft-OutputFormat'] = 'audio-16khz-128kbitrate-mono-mp3';
         paths = ['/tts/cognitiveservices/v1'];
     }

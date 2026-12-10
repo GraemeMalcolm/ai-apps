@@ -205,12 +205,13 @@ test('propagates safe content-filter errors, stream failure and premature EOF ex
     assert.ok(!(await failed.text()).includes('test-foundry-key'));
 });
 
-test('speech routes use server credentials, fixed URLs and escaped SSML, and retain STT 404 fallback', async t => {
-    const { send, session, calls } = setup(t, (url) => {
+test('speech routes satisfy Azure request requirements and retain STT 404 fallback', async t => {
+    const { send, session, calls } = setup(t, (url, options) => {
         if (url.includes('/stt/')) return new Response('Not found', { status: 404 });
         if (url.includes('/speech/recognition/')) return Response.json({
             NBest: [{ Display: 'What is AI?' }], RecognitionStatus: 'Success', privateData: 'not for client'
         });
+        if (!options.headers['User-Agent']) return new Response('Missing User-Agent', { status: 400 });
         return new Response('audio', { headers: { 'Content-Type': 'audio/mpeg' } });
     });
     const token = await session();
@@ -225,6 +226,7 @@ test('speech routes use server credentials, fixed URLs and escaped SSML, and ret
     assert.equal(speechCalls.length, 2);
     assert.equal(speechCalls[0].headers['Ocp-Apim-Subscription-Key'], 'test-foundry-key');
     const audio = await send('/speech/synthesize', { text: '<voice>Speak & learn</voice>' }, token);
+    assert.equal(audio.status, 200);
     assert.equal(audio.headers.get('Content-Type'), 'audio/mpeg');
     assert.equal(await audio.text(), 'audio');
     assert.ok(calls.at(-1).body.includes('&lt;voice&gt;Speak &amp; learn&lt;/voice&gt;'));
