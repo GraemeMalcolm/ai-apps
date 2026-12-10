@@ -150,6 +150,10 @@ npm run check
 Tests mock Turnstile and Azure; they do not consume model tokens or prove your
 live deployment credentials, model tools, or Speech resource are configured.
 The deployment dry-run validates the bundle and rate-limit configuration.
+Keep the `fetch_redirect_error` compatibility flag in the Worker configuration:
+chat and speech reject upstream redirects to avoid forwarding credentials to a
+redirect target. Cloudflare requires this flag for the `error` redirect policy;
+Node-based tests alone do not catch its absence.
 
 For local development, create an ignored `worker/.dev.vars` with development-only
 secrets, add your local frontend origin to `ALLOWED_ORIGINS`, and use a separate
