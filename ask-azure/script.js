@@ -1,4 +1,5 @@
-const CONTENT_FILTER_MESSAGE = "I'm sorry, I can't help with that because it triggered a content-safety filtering policy.\nI can only help with information about AI and computing.";
+import { WorkerClient } from './worker-client.mjs';
+import { workerConfig } from './config.mjs';
 
 class AskAnton {
     constructor() {
@@ -11,18 +12,7 @@ class AskAnton {
         this.modalFocusTrapHandler = null;
         this.usedVoiceInput = false;
         this.isConfigured = false;
-        this.config = {
-            endpoint: '',
-            apiKey: '',
-            deployment: '',
-            authMode: 'key', // 'key' or 'entra'
-            clientId: '',
-            tenantId: ''
-        };
-        this.msalInstance = null;
-        this.msalAccount = null;
-        this.initialConfigState = null; // Track initial state when config modal opens
-        this.previousResponseId = null;
+        this.api = new WorkerClient(workerConfig, '#verification-widget');
         this.recognition = null;
         this.isListening = false;
         this.recordingTimeout = null;
@@ -39,44 +29,16 @@ class AskAnton {
             micBtn: document.getElementById('mic-btn'),
             restartBtn: document.getElementById('restart-btn'),
             searchStatus: document.getElementById('search-status'),
-            configBtn: document.getElementById('config-btn'),
             aboutBtn: document.getElementById('about-btn'),
             aboutModal: document.getElementById('about-modal'),
             aboutModalClose: document.getElementById('about-modal-close'),
             aboutModalOk: document.getElementById('about-modal-ok'),
-            configModal: document.getElementById('config-modal'),
-            configCancel: document.getElementById('config-cancel'),
-            configSave: document.getElementById('config-save'),
-            foundryEndpoint: document.getElementById('foundry-endpoint'),
-            foundryKey: document.getElementById('foundry-key'),
-            foundryDeployment: document.getElementById('foundry-deployment'),
-            configStatus: document.getElementById('config-status'),
-            authModeToggle: document.getElementById('auth-mode-toggle'),
-            keyAuthFields: document.getElementById('key-auth-fields'),
-            entraAuthFields: document.getElementById('entra-auth-fields'),
-            entraClientId: document.getElementById('entra-client-id'),
-            entraTenantId: document.getElementById('entra-tenant-id'),
-            entraSigninBtn: document.getElementById('entra-signin-btn'),
-            signinStatus: document.getElementById('signin-status'),
-            entraHelpBtn: document.getElementById('entra-help-btn'),
-            entraHelpModal: document.getElementById('entra-help-modal'),
-            entraHelpModalClose: document.getElementById('entra-help-modal-close'),
-            entraHelpModalOk: document.getElementById('entra-help-modal-ok'),
             videoModal: document.getElementById('video-modal'),
             videoModalClose: document.getElementById('video-modal-close'),
             videoModalOk: document.getElementById('video-modal-ok'),
             videoModalTitle: document.getElementById('video-modal-title'),
             videoIframe: document.getElementById('video-iframe')
         };
-
-        this.systemPrompt = `You are Anton, a knowledgeable and friendly AI learning assistant who helps students learn about AI concepts and Microsoft Foundry.
-
-IMPORTANT: Follow these guidelines when responding:
-- Do not engage in conversation on topics other than artificial intelligence and software development on Azure.
-- Explain concepts clearly and concisely, using examples and analogies when helpful.
-- When context is provided, use it to inform your answer.
-- When additional information is needed, use the Microsoft Learn MCP server or web search.
-- Only provide code examples when specifically asked, and only from official documentation found using the Microsoft Learn MCP server.`;
 
         this.initialize();
     }
@@ -108,390 +70,11 @@ IMPORTANT: Follow these guidelines when responding:
     }
 
     loadConfig() {
-        const saved = localStorage.getItem('askAntonFoundryConfig');
-        if (saved) {
-            try {
-                const savedConfig = JSON.parse(saved);
-                // Load non-sensitive config from storage
-                this.config.endpoint = savedConfig.endpoint || '';
-                this.config.deployment = savedConfig.deployment || '';
-                this.config.authMode = savedConfig.authMode || 'key';
-                this.config.clientId = savedConfig.clientId || '';
-                this.config.tenantId = savedConfig.tenantId || '';
-
-                this.elements.foundryEndpoint.value = this.config.endpoint;
-                this.elements.foundryKey.value = ''; // API key must be re-entered each session
-                this.elements.foundryDeployment.value = this.config.deployment;
-                this.elements.entraClientId.value = this.config.clientId;
-                this.elements.entraTenantId.value = this.config.tenantId;
-
-                // Set toggle state
-                if (this.config.authMode === 'entra') {
-                    this.elements.authModeToggle.checked = true;
-                    this.elements.keyAuthFields.style.display = 'none';
-                    this.elements.entraAuthFields.style.display = 'block';
-                } else {
-                    this.elements.authModeToggle.checked = false;
-                    this.elements.keyAuthFields.style.display = 'block';
-                    this.elements.entraAuthFields.style.display = 'none';
-                }
-
-                // Initialize MSAL if in Entra ID mode and we have clientId and tenantId
-                if (this.config.authMode === 'entra' && this.config.clientId && this.config.tenantId) {
-                    this.initializeMSAL();
-                }
-
-                // Only mark as configured if required fields are present
-                if (this.config.endpoint && this.config.deployment) {
-                    if (this.config.authMode === 'key' && this.config.apiKey) {
-                        this.isConfigured = true;
-                    } else if (this.config.authMode === 'entra' && this.msalAccount) {
-                        this.isConfigured = true;
-                    }
-                }
-            } catch (e) {
-                console.error('Error loading config:', e);
-            }
+        this.isConfigured = Boolean(workerConfig.workerUrl && workerConfig.turnstileSiteKey);
+        if (!this.isConfigured) {
+            this.elements.searchStatus.textContent = 'This site is not configured. The site owner must set its Worker URL and Turnstile site key.';
         }
         this.updateUIState();
-    }
-
-    initializeMSAL() {
-        if (!this.config.clientId || !this.config.tenantId) {
-            console.error('Cannot initialize MSAL: missing client ID or tenant ID');
-            return;
-        }
-
-        try {
-            const msalConfig = {
-                auth: {
-                    clientId: this.config.clientId,
-                    authority: `https://login.microsoftonline.com/${this.config.tenantId}`,
-                    redirectUri: window.location.href.split('?')[0].split('#')[0]
-                },
-                cache: {
-                    cacheLocation: 'localStorage',
-                    storeAuthStateInCookie: false
-                },
-                system: {
-                    allowRedirectInIframe: false,
-                    windowHashTimeout: 60000,
-                    iframeHashTimeout: 6000,
-                    loadFrameTimeout: 0
-                }
-            };
-
-            this.msalInstance = new msal.PublicClientApplication(msalConfig);
-
-            // Initialize MSAL and handle any redirect responses
-            this.msalInstance.initialize().then(() => {
-                // Handle redirect response (important for popup flows)
-                return this.msalInstance.handleRedirectPromise();
-            }).then((response) => {
-                // If response exists, user just logged in via redirect
-                if (response && response.account) {
-                    this.msalAccount = response.account;
-                    this.msalInstance.setActiveAccount(this.msalAccount);
-                } else {
-                    // Check if user is already signed in
-                    const accounts = this.msalInstance.getAllAccounts();
-                    if (accounts.length > 0) {
-                        this.msalAccount = accounts[0];
-                        this.msalInstance.setActiveAccount(this.msalAccount);
-                    }
-                }
-
-                if (this.msalAccount) {
-                    this.isConfigured = true;
-                    this.updateUIState();
-                    // Don't update sign-in status here - it will be updated when modal is opened
-                }
-            }).catch((error) => {
-                console.error('Error handling MSAL redirect:', error);
-            });
-        } catch (error) {
-            console.error('Error initializing MSAL:', error);
-        }
-    }
-
-    updateSigninStatus(message, isError = false) {
-        if (this.elements.signinStatus) {
-            this.elements.signinStatus.textContent = message;
-            this.elements.signinStatus.style.color = isError ? '#721c24' : '#155724';
-        }
-    }
-
-    updateSignInButtonState() {
-        if (this.msalAccount) {
-            // User is signed in - show Sign Out button
-            this.elements.entraSigninBtn.textContent = 'Sign Out';
-            this.elements.entraSigninBtn.disabled = false;
-            this.elements.entraSigninBtn.setAttribute('aria-label', 'Sign out of Entra ID');
-            this.updateSigninStatus(`Signed in as ${this.msalAccount.username}`);
-        } else {
-            // User is not signed in - show Sign In button
-            this.elements.entraSigninBtn.textContent = 'Sign In';
-            this.elements.entraSigninBtn.setAttribute('aria-label', 'Sign in with Entra ID');
-
-            // Enable/disable based on whether credentials are entered
-            const clientId = this.elements.entraClientId.value.trim();
-            const tenantId = this.elements.entraTenantId.value.trim();
-            this.elements.entraSigninBtn.disabled = !clientId || !tenantId;
-
-            this.updateSigninStatus('');
-        }
-    }
-
-    handleAuthModeToggle() {
-        const isEntraMode = this.elements.authModeToggle.checked;
-
-        if (isEntraMode) {
-            // Switch to Entra ID mode
-            this.elements.keyAuthFields.style.display = 'none';
-            this.elements.entraAuthFields.style.display = 'block';
-            this.elements.authModeToggle.setAttribute('aria-checked', 'true');
-            this.elements.entraHelpBtn.style.display = 'inline-flex';
-
-            // Update sign-in button state if already signed in
-            this.updateSignInButtonState();
-        } else {
-            // Switch to Key mode
-            this.elements.keyAuthFields.style.display = 'block';
-            this.elements.entraAuthFields.style.display = 'none';
-            this.elements.authModeToggle.setAttribute('aria-checked', 'false');
-            this.elements.entraHelpBtn.style.display = 'none';
-        }
-
-        // Clear config status but preserve sign-in status in Entra mode
-        this.elements.configStatus.textContent = '';
-        this.elements.configStatus.className = 'config-status';
-        if (!isEntraMode) {
-            this.updateSigninStatus('');
-        }
-    }
-
-    async signInWithEntraID() {
-        const clientId = this.elements.entraClientId.value.trim();
-        const tenantId = this.elements.entraTenantId.value.trim();
-        const endpoint = this.elements.foundryEndpoint.value.trim();
-
-        if (!clientId || !tenantId) {
-            this.updateSigninStatus('Please enter both Client ID and Tenant ID', true);
-            return;
-        }
-
-        if (!endpoint) {
-            this.updateSigninStatus('Please enter an endpoint URL first', true);
-            return;
-        }
-
-        // Validate and extract base endpoint (same logic as saveConfig)
-        let baseEndpoint = endpoint;
-        try {
-            const url = new URL(endpoint);
-            if (url.protocol !== 'https:') {
-                this.updateSigninStatus('Endpoint must use HTTPS', true);
-                return;
-            }
-
-            const comIndex = endpoint.indexOf('.com');
-            if (comIndex !== -1) {
-                baseEndpoint = endpoint.substring(0, comIndex + 4);
-            }
-        } catch (e) {
-            this.updateSigninStatus('Invalid endpoint URL', true);
-            return;
-        }
-
-        // Update config with new values before initializing MSAL
-        this.config.clientId = clientId;
-        this.config.tenantId = tenantId;
-        this.config.endpoint = baseEndpoint;
-
-        // Initialize MSAL with current credentials
-        this.initializeMSAL();
-
-        if (!this.msalInstance) {
-            this.updateSigninStatus('Failed to initialize authentication', true);
-            return;
-        }
-
-        try {
-            this.updateSigninStatus('Opening sign-in window...');
-
-            // Use standard Azure Cognitive Services scope
-            const loginRequest = {
-                scopes: ['https://cognitiveservices.azure.com/.default'],
-                prompt: 'select_account',
-                redirectUri: window.location.href.split('?')[0].split('#')[0]
-            };
-
-            const response = await this.msalInstance.loginPopup(loginRequest);
-
-            if (response && response.account) {
-                this.msalAccount = response.account;
-                this.msalInstance.setActiveAccount(this.msalAccount);
-                this.updateSignInButtonState();
-                console.log('Successfully signed in with Entra ID');
-            } else {
-                this.updateSigninStatus('Sign-in failed', true);
-            }
-        } catch (error) {
-            console.error('Error during sign-in:', error);
-            this.updateSigninStatus(`Sign-in error: ${error.message}`, true);
-        }
-    }
-
-    async signOutEntraID() {
-        if (!this.msalInstance || !this.msalAccount) {
-            return;
-        }
-
-        try {
-            this.updateSigninStatus('Signing out...');
-
-            const logoutRequest = {
-                account: this.msalAccount,
-                postLogoutRedirectUri: window.location.href.split('?')[0].split('#')[0]
-            };
-
-            await this.msalInstance.logoutPopup(logoutRequest);
-
-            this.msalAccount = null;
-            this.isConfigured = false;
-            this.updateSignInButtonState();
-            this.updateUIState();
-
-            console.log('Successfully signed out');
-        } catch (error) {
-            console.error('Error during sign-out:', error);
-            this.updateSigninStatus(`Sign-out error: ${error.message}`, true);
-        }
-    }
-
-    async getAccessToken() {
-        if (!this.msalInstance || !this.msalAccount) {
-            throw new Error('Not signed in with Entra ID');
-        }
-
-        try {
-            // Use standard Azure Cognitive Services scope
-            const tokenRequest = {
-                scopes: ['https://cognitiveservices.azure.com/.default'],
-                account: this.msalAccount
-            };
-
-            const response = await this.msalInstance.acquireTokenSilent(tokenRequest);
-            return response.accessToken;
-        } catch (error) {
-            console.error('Silent token acquisition failed, attempting interactive:', error);
-
-            // If silent acquisition fails, try interactive
-            try {
-                const tokenRequest = {
-                    scopes: ['https://cognitiveservices.azure.com/.default'],
-                    account: this.msalAccount
-                };
-                const response = await this.msalInstance.acquireTokenPopup(tokenRequest);
-                return response.accessToken;
-            } catch (interactiveError) {
-                console.error('Interactive token acquisition failed:', interactiveError);
-                throw new Error('Failed to acquire access token');
-            }
-        }
-    }
-
-    saveConfig() {
-        const endpoint = this.elements.foundryEndpoint.value.trim();
-        const deployment = this.elements.foundryDeployment.value.trim();
-        const statusDiv = this.elements.configStatus;
-        const authMode = this.elements.authModeToggle.checked ? 'entra' : 'key';
-
-        if (!endpoint || !deployment) {
-            statusDiv.textContent = 'Please fill in endpoint and deployment';
-            statusDiv.className = 'config-status error';
-            return;
-        }
-
-        // Validate endpoint format and extract base URL
-        let baseEndpoint = endpoint;
-        try {
-            const url = new URL(endpoint);
-            if (url.protocol !== 'https:') {
-                statusDiv.textContent = 'Endpoint must use HTTPS';
-                statusDiv.className = 'config-status error';
-                return;
-            }
-
-            // Extract substring from beginning to first ".com" (inclusive)
-            const comIndex = endpoint.indexOf('.com');
-            if (comIndex !== -1) {
-                baseEndpoint = endpoint.substring(0, comIndex + 4); // +4 to include ".com"
-            }
-        } catch (e) {
-            statusDiv.textContent = 'Invalid endpoint URL';
-            statusDiv.className = 'config-status error';
-            return;
-        }
-
-        this.config.endpoint = baseEndpoint;
-        this.config.deployment = deployment;
-        this.config.authMode = authMode;
-
-        // Validate based on authentication mode
-        if (authMode === 'key') {
-            const apiKey = this.elements.foundryKey.value.trim();
-            if (!apiKey) {
-                statusDiv.textContent = 'Please enter an API key';
-                statusDiv.className = 'config-status error';
-                return;
-            }
-            this.config.apiKey = apiKey;
-            this.config.clientId = '';
-            this.config.tenantId = '';
-            this.msalInstance = null;
-            this.msalAccount = null;
-        } else {
-            const clientId = this.elements.entraClientId.value.trim();
-            const tenantId = this.elements.entraTenantId.value.trim();
-
-            if (!clientId || !tenantId) {
-                statusDiv.textContent = 'Please enter both Client ID and Tenant ID';
-                statusDiv.className = 'config-status error';
-                return;
-            }
-
-            if (!this.msalAccount) {
-                statusDiv.textContent = 'Please sign in with Entra ID before saving';
-                statusDiv.className = 'config-status error';
-                return;
-            }
-
-            this.config.clientId = clientId;
-            this.config.tenantId = tenantId;
-            this.config.apiKey = '';
-        }
-
-        // Save config to localStorage (do not persist apiKey)
-        const configToPersist = {
-            endpoint: this.config.endpoint,
-            deployment: this.config.deployment,
-            authMode: this.config.authMode,
-            clientId: this.config.clientId,
-            tenantId: this.config.tenantId
-        };
-        localStorage.setItem('askAntonFoundryConfig', JSON.stringify(configToPersist));
-
-        this.isConfigured = true;
-        statusDiv.textContent = 'Configuration saved successfully!';
-        statusDiv.className = 'config-status success';
-
-        this.updateUIState();
-
-        // Auto-close modal after short delay
-        setTimeout(() => {
-            this.hideConfigModal();
-        }, 1500);
     }
 
     updateUIState() {
@@ -577,30 +160,6 @@ IMPORTANT: Follow these guidelines when responding:
         this.audioChunks = [];
     }
 
-    getSpeechEndpointBase() {
-        if (!this.config.endpoint) {
-            throw new Error('A Foundry endpoint is required before using speech services.');
-        }
-
-        let parsedEndpoint;
-        try {
-            parsedEndpoint = new URL(this.config.endpoint);
-        } catch (error) {
-            throw new Error('The Foundry endpoint is not a valid URL.');
-        }
-
-        const speechHostname = parsedEndpoint.hostname.replace(
-            '.services.ai.azure.com',
-            '.cognitiveservices.azure.com'
-        );
-
-        if (speechHostname === parsedEndpoint.hostname) {
-            throw new Error('The Foundry endpoint must use the services.ai.azure.com host pattern to derive the speech endpoint.');
-        }
-
-        return `${parsedEndpoint.protocol}//${speechHostname}`;
-    }
-
     stopListening() {
         this.isListening = false;
         this.elements.micBtn.classList.remove('listening');
@@ -621,7 +180,7 @@ IMPORTANT: Follow these guidelines when responding:
 
     async startAzureSpeechRecognition() {
         if (!this.isConfigured) {
-            this.promptConfigureFoundry();
+            this.promptConfigureWorker();
             return;
         }
 
@@ -799,51 +358,10 @@ IMPORTANT: Follow these guidelines when responding:
 
     async transcribeAudio(audioBlob) {
         try {
-            const speechEndpoint = this.getSpeechEndpointBase();
-
-            // Build headers based on authentication mode
-            const requestHeaders = {
-                'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000',
-                'Accept': 'application/json'
-            };
-
-            if (this.config.authMode === 'entra') {
-                const accessToken = await this.getAccessToken();
-                requestHeaders['Authorization'] = `Bearer ${accessToken}`;
-            } else {
-                requestHeaders['Ocp-Apim-Subscription-Key'] = this.config.apiKey;
-            }
-
-            const candidateUrls = [
-                `${speechEndpoint}/stt/speech/recognition/conversation/cognitiveservices/v1?language=en-US&format=detailed`,
-                `${speechEndpoint}/speech/recognition/conversation/cognitiveservices/v1?language=en-US&format=detailed`
-            ];
-
-            let response = null;
-            let errorText = '';
-
-            for (const url of candidateUrls) {
-                response = await fetch(url, {
-                    method: 'POST',
-                    headers: requestHeaders,
-                    body: audioBlob
-                });
-
-                if (response.ok) {
-                    break;
-                }
-
-                errorText = await response.text();
-                console.error('Speech API error:', errorText);
-
-                if (response.status !== 404) {
-                    throw new Error(`Transcription failed: ${response.status} - ${errorText}`);
-                }
-            }
-
-            if (!response || !response.ok) {
-                throw new Error(`Transcription failed: ${response.status} - ${errorText}`);
-            }
+            const response = await this.api.request(
+                '/speech/transcribe', audioBlob,
+                'audio/wav; codecs=audio/pcm; samplerate=16000'
+            );
 
             const data = await response.json();
 
@@ -944,12 +462,6 @@ IMPORTANT: Follow these guidelines when responding:
             this.restartConversation();
         });
 
-        // Config button
-        this.elements.configBtn.addEventListener('click', () => {
-            this.lastFocusedElement = this.elements.configBtn;
-            this.showConfigModal();
-        });
-
         // About button
         this.elements.aboutBtn.addEventListener('click', () => {
             this.lastFocusedElement = this.elements.aboutBtn;
@@ -972,27 +484,6 @@ IMPORTANT: Follow these guidelines when responding:
             }
         });
 
-        // Entra ID Help button
-        this.elements.entraHelpBtn.addEventListener('click', () => {
-            this.showEntraHelpModal();
-        });
-
-        // Entra ID Help modal handlers
-        this.elements.entraHelpModalClose.addEventListener('click', () => {
-            this.hideEntraHelpModal();
-        });
-
-        this.elements.entraHelpModalOk.addEventListener('click', () => {
-            this.hideEntraHelpModal();
-        });
-
-        // Close Entra help modal on overlay click
-        this.elements.entraHelpModal.addEventListener('click', (e) => {
-            if (e.target === this.elements.entraHelpModal || e.target.classList.contains('modal-overlay')) {
-                this.hideEntraHelpModal();
-            }
-        });
-
         // Video modal handlers
         this.elements.videoModalClose.addEventListener('click', () => {
             this.hideVideoModal();
@@ -1009,67 +500,15 @@ IMPORTANT: Follow these guidelines when responding:
             }
         });
 
-        // Config modal handlers
-        this.elements.configCancel.addEventListener('click', () => {
-            this.hideConfigModal();
-        });
-
-        this.elements.configSave.addEventListener('click', () => {
-            this.saveConfig();
-        });
-
-        // Entra ID input fields - enable sign-in button when both are filled
-        const checkEntraFields = () => {
-            const clientId = this.elements.entraClientId.value.trim();
-            const tenantId = this.elements.entraTenantId.value.trim();
-            this.elements.entraSigninBtn.disabled = !clientId || !tenantId;
-        };
-
-        this.elements.entraClientId.addEventListener('input', () => {
-            checkEntraFields();
-            this.checkConfigChanges();
-        });
-        this.elements.entraTenantId.addEventListener('input', () => {
-            checkEntraFields();
-            this.checkConfigChanges();
-        });
-
-        // Config field change detection for other fields
-        [this.elements.foundryEndpoint, this.elements.foundryKey, this.elements.foundryDeployment].forEach(field => {
-            field.addEventListener('input', () => this.checkConfigChanges());
-        });
-
-        // Auth mode toggle
-        this.elements.authModeToggle.addEventListener('change', () => {
-            this.handleAuthModeToggle();
-            this.checkConfigChanges();
-        });
-
-        // Entra ID Sign-in/Sign-out button
-        this.elements.entraSigninBtn.addEventListener('click', () => {
-            if (this.msalAccount) {
-                this.signOutEntraID();
-            } else {
-                this.signInWithEntraID();
-            }
-        });
-
-        // Prevent closing config modal on overlay click (user must click Cancel or Save)
-        this.elements.configModal.addEventListener('click', (e) => {
-            // Do nothing - require explicit Cancel or Save
-        });
-
-        // Close modals on Escape key (except config modal)
+        // Close modals on Escape key
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 if (this.elements.videoModal.style.display === 'flex') {
                     this.hideVideoModal();
-                } else if (this.elements.entraHelpModal.style.display === 'flex') {
-                    this.hideEntraHelpModal();
+
                 } else if (this.elements.aboutModal.style.display === 'flex') {
                     this.hideAboutModal();
                 }
-                // Config modal cannot be closed with Escape - must use Cancel or Save
             }
         });
 
@@ -1416,7 +855,7 @@ IMPORTANT: Follow these guidelines when responding:
 
         // Check if configured
         if (!this.isConfigured) {
-            this.promptConfigureFoundry();
+            this.promptConfigureWorker();
             return;
         }
 
@@ -1486,7 +925,7 @@ IMPORTANT: Follow these guidelines when responding:
 
     stopResponse() {
         this.shouldStop = true;
-        this.isGenerating = false;
+        this.api.cancel();
 
         // Stop any playing audio
         if (this.currentAudio) {
@@ -1503,13 +942,9 @@ IMPORTANT: Follow these guidelines when responding:
 
         this.isSpeaking = false;
 
-        // Re-enable input immediately rather than waiting for the async chain to unwind
-        this.elements.userInput.disabled = false;
-        if (this.recognition) this.elements.micBtn.disabled = false;
-        this.elements.userInput.focus();
+        // The active request unwinds before sendMessage re-enables the controls.
+        this.elements.sendBtn.disabled = true;
 
-        // Reset button state
-        this.setSendButtonState();
     }
 
 
@@ -1573,9 +1008,8 @@ IMPORTANT: Follow these guidelines when responding:
         return messageDiv;
     }
 
-    promptConfigureFoundry() {
-        this.addMessage('assistant', 'Hi!\nBefore we can chat, you need to configure your Foundry settings.\nUse the ⚙️ button above to enter your Foundry project endpoint, model deployment, and authentication credentials.');
-        this.elements.configBtn.focus();
+    promptConfigureWorker() {
+        this.addMessage('assistant', 'The chat service is not configured yet. Please contact the site owner.');
     }
 
     async generateResponse(userMessage, searchResult, usedVoiceInput = false) {
@@ -1672,6 +1106,10 @@ IMPORTANT: Follow these guidelines when responding:
             }
 
         } catch (error) {
+            if (error.name === 'AbortError') {
+                if (!messageTextDiv.textContent || messageTextDiv.querySelector('.typing-indicator')) responseMessage.remove();
+                return;
+            }
             console.error('Error generating response:', error);
             responseMessage.remove();
             const errorMessage = error.isContentFilter
@@ -1689,217 +1127,11 @@ IMPORTANT: Follow these guidelines when responding:
     }
 
     async callFoundryAPI(input) {
-        const url = `${this.config.endpoint}/openai/v1/responses`;
-
-        const requestBody = {
-            model: this.config.deployment,
-            input: input,
-            instructions: this.systemPrompt,
-            store: true,
-            tools: [
-                {
-                    type: 'mcp',
-                    server_label: 'microsoft_learn',
-                    server_description: 'Microsoft Learn MCP server for searching and fetching Microsoft documentation, and provide links to relevant pages that you find.',
-                    server_url: 'https://learn.microsoft.com/api/mcp',
-                    require_approval: 'never'
-                },
-                { type: "web_search" }
-            ],
-            tool_choice: 'auto'
-        };
-
-        // Include previous response ID for conversation continuity
-        if (this.previousResponseId) {
-            requestBody.previous_response_id = this.previousResponseId;
-        }
-
-        // Build headers based on authentication mode
-        const headers = {
-            'Content-Type': 'application/json'
-        };
-
-        if (this.config.authMode === 'entra') {
-            // Use Bearer token for Entra ID authentication
-            const accessToken = await this.getAccessToken();
-            headers['Authorization'] = `Bearer ${accessToken}`;
-        } else {
-            // Use API key authentication
-            headers['api-key'] = this.config.apiKey;
-        }
-
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: headers,
-            body: JSON.stringify(requestBody)
-        });
-
-        if (!response.ok) {
-            const errorText = await response.text();
-            const contentFilterError = this.parseContentFilterError(errorText);
-
-            if (contentFilterError) {
-                throw contentFilterError;
-            }
-
-            throw new Error(`API request failed: ${response.status} - ${errorText}`);
-        }
-
-        const data = await response.json();
-
-        // Store the response ID for next turn
-        if (data.id) {
-            this.previousResponseId = data.id;
-        }
-
-        // Extract response text
-        let responseText = '';
-
-        if (data.output) {
-            if (Array.isArray(data.output)) {
-                responseText = data.output
-                    .map(item => {
-                        if (item.type === 'message' && item.content) {
-                            return Array.isArray(item.content)
-                                ? item.content.map(c => c.text || '').join('')
-                                : item.content;
-                        }
-                        if (item.type === 'text') {
-                            return item.text || '';
-                        }
-                        return '';
-                    })
-                    .join('');
-            } else if (typeof data.output === 'string') {
-                responseText = data.output;
-            }
-        } else if (data.choices && data.choices[0]) {
-            responseText = data.choices[0].message.content || '';
-        } else if (data.message) {
-            responseText = data.message.content || data.message;
-        }
-
-        if (!responseText) {
-            throw new Error('No response text found in API response');
-        }
-
-        return responseText;
+        return this.api.chat(input);
     }
 
     async callFoundryAPIStreaming(input, onDelta) {
-        const url = `${this.config.endpoint}/openai/v1/responses`;
-
-        const requestBody = {
-            model: this.config.deployment,
-            input: input,
-            instructions: this.systemPrompt,
-            store: true,
-            stream: true,
-            tools: [
-                {
-                    type: 'mcp',
-                    server_label: 'microsoft_learn',
-                    server_description: 'Microsoft Learn MCP server for searching and fetching Microsoft documentation, and provide links to relevant pages that you find.',
-                    server_url: 'https://learn.microsoft.com/api/mcp',
-                    require_approval: 'never'
-                }
-            ],
-            tool_choice: 'auto'
-        };
-
-        if (this.previousResponseId) {
-            requestBody.previous_response_id = this.previousResponseId;
-        }
-
-        const headers = { 'Content-Type': 'application/json' };
-        if (this.config.authMode === 'entra') {
-            const accessToken = await this.getAccessToken();
-            headers['Authorization'] = `Bearer ${accessToken}`;
-        } else {
-            headers['api-key'] = this.config.apiKey;
-        }
-
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: headers,
-            body: JSON.stringify(requestBody)
-        });
-
-        if (!response.ok) {
-            const errorText = await response.text();
-            const contentFilterError = this.parseContentFilterError(errorText);
-            if (contentFilterError) throw contentFilterError;
-            throw new Error(`API request failed: ${response.status} - ${errorText}`);
-        }
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let fullText = '';
-
-        try {
-            while (true) {
-                if (this.shouldStop) {
-                    reader.cancel();
-                    break;
-                }
-
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop(); // Keep any incomplete line in the buffer
-
-                for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    const data = line.slice(6).trim();
-                    if (data === '[DONE]') continue;
-                    try {
-                        const event = JSON.parse(data);
-                        if (event.type === 'response.output_text.delta' && event.delta) {
-                            fullText += event.delta;
-                            onDelta(fullText);
-                        } else if (event.type === 'response.completed' && event.response?.id) {
-                            this.previousResponseId = event.response.id;
-                        }
-                    } catch (e) {
-                        // Ignore malformed SSE events
-                    }
-                }
-            }
-        } finally {
-            reader.releaseLock();
-        }
-
-        if (!fullText) {
-            if (this.shouldStop) return ''; // Stopped before any text arrived
-            throw new Error('No response text received from streaming API');
-        }
-
-        return fullText;
-    }
-
-    parseContentFilterError(errorText) {
-        try {
-            const parsedError = JSON.parse(errorText);
-            const errorDetails = parsedError?.error;
-            const contentFilters = errorDetails?.content_filters;
-            const hasBlockedContentFilter = Array.isArray(contentFilters)
-                && contentFilters.some(filter => filter?.blocked);
-            const mentionsPolicyBlock = typeof errorDetails?.message === 'string'
-                && errorDetails.message.includes('content management policy');
-
-            if (errorDetails?.code === 'content_filter' || hasBlockedContentFilter || mentionsPolicyBlock) {
-                const error = new Error(CONTENT_FILTER_MESSAGE);
-                error.isContentFilter = true;
-                return error;
-            }
-        } catch (parseError) {
-            return null;
-        }
-
-        return null;
+        return this.api.chat(input, onDelta);
     }
 
     escapeHtml(text) {
@@ -2173,61 +1405,7 @@ IMPORTANT: Follow these guidelines when responding:
                 return cleaned;
             });
 
-            const speechEndpoint = this.getSpeechEndpointBase();
-            const url = `${speechEndpoint}/tts/cognitiveservices/v1`;
-
-            // Build SSML with Christopher Multilingual voice
-            const ssml = `<speak version="1.0" xml:lang="en-US">
-                <voice xml:lang="en-US" xml:gender="Male" name="en-US-ChristopherMultilingualNeural">
-                    ${this.escapeXml(plainText)}
-                </voice>
-                </speak>`;
-
-            // Build headers based on authentication mode
-            const headers = {
-                'Content-Type': 'application/ssml+xml',
-                'X-Microsoft-OutputFormat': 'audio-16khz-128kbitrate-mono-mp3'
-            };
-
-            if (this.config.authMode === 'entra') {
-                const accessToken = await this.getAccessToken();
-                headers['Authorization'] = `Bearer ${accessToken}`;
-            } else {
-                headers['Ocp-Apim-Subscription-Key'] = this.config.apiKey;
-            }
-
-            let response;
-            try {
-                response = await fetch(url, {
-                    method: 'POST',
-                    headers: headers,
-                    body: ssml
-                });
-            } catch (fetchError) {
-                throw new Error(`TTS request failed: ${fetchError.message}`);
-            }
-
-            if (!response.ok) {
-                let errorText = '';
-                try {
-                    errorText = await response.text();
-                } catch (e) {
-                    errorText = '(could not read error response)';
-                }
-
-                console.error('TTS request failed');
-                console.error('  URL:', url);
-                console.error('  Status:', response.status);
-                console.error('  Status Text:', response.statusText);
-                console.error('  Error:', errorText || '(empty error response)');
-                console.error('  Response Headers:');
-                for (const [key, value] of response.headers.entries()) {
-                    console.error(`    ${key}: ${value}`);
-                }
-                throw new Error(`TTS failed: ${response.status} - ${errorText || 'Unknown error'}`);
-            }
-
-            const audioBlob = await response.blob();
+            const audioBlob = await this.api.synthesize(plainText);
             const audioUrl = URL.createObjectURL(audioBlob);
             const audio = new Audio(audioUrl);
 
@@ -2277,29 +1455,23 @@ IMPORTANT: Follow these guidelines when responding:
             });
 
         } catch (error) {
-            console.error('Error synthesizing speech:', error);
+            if (error.name !== 'AbortError') {
+                console.error('Error synthesizing speech:', error);
+                this.addMessage('assistant', 'Voice playback failed: ' + error.message);
+            }
             this.currentAudio = null;
             this.isSpeaking = false;
             this.setSendButtonState();
         }
     }
 
-    escapeXml(text) {
-        return text.replace(/[<>&'"]/g, (char) => {
-            switch (char) {
-                case '<': return '&lt;';
-                case '>': return '&gt;';
-                case '&': return '&amp;';
-                case "'": return '&apos;';
-                case '"': return '&quot;';
-                default: return char;
-            }
-        });
-    }
-
     restartConversation() {
+        if (this.isGenerating || this.isSpeaking || this.isListening) {
+            this.elements.searchStatus.textContent = 'Stop the current response or recording before starting a new chat.';
+            return;
+        }
         if (confirm('Are you sure you want to start a new conversation? This will clear the chat history.')) {
-            this.previousResponseId = null;
+            this.api.resetConversation();
 
             // Clear chat messages (keep welcome message)
             const messages = this.elements.chatMessages.querySelectorAll('.message:not(.welcome-message)');
@@ -2309,85 +1481,6 @@ IMPORTANT: Follow these guidelines when responding:
             this.elements.searchStatus.textContent = '';
 
             console.log('Conversation restarted');
-        }
-    }
-
-    checkConfigChanges() {
-        if (!this.initialConfigState) {
-            return; // Modal not open or initial state not captured
-        }
-
-        const currentState = {
-            endpoint: this.elements.foundryEndpoint.value.trim(),
-            deployment: this.elements.foundryDeployment.value.trim(),
-            authMode: this.elements.authModeToggle.checked ? 'entra' : 'key',
-            apiKey: this.elements.foundryKey.value.trim(),
-            clientId: this.elements.entraClientId.value.trim(),
-            tenantId: this.elements.entraTenantId.value.trim()
-        };
-
-        // Check if anything has changed
-        const hasChanges =
-            currentState.endpoint !== this.initialConfigState.endpoint ||
-            currentState.deployment !== this.initialConfigState.deployment ||
-            currentState.authMode !== this.initialConfigState.authMode ||
-            currentState.apiKey !== this.initialConfigState.apiKey ||
-            currentState.clientId !== this.initialConfigState.clientId ||
-            currentState.tenantId !== this.initialConfigState.tenantId;
-
-        this.elements.configSave.disabled = !hasChanges;
-    }
-
-    showConfigModal() {
-        this.elements.configModal.style.display = 'flex';
-        this.currentModal = this.elements.configModal;
-        this.elements.configModal.setAttribute('aria-hidden', 'false');
-        // Clear any previous status
-        this.elements.configStatus.textContent = '';
-        this.elements.configStatus.className = 'config-status';
-
-        // Capture initial state for change detection
-        this.initialConfigState = {
-            endpoint: this.elements.foundryEndpoint.value.trim(),
-            deployment: this.elements.foundryDeployment.value.trim(),
-            authMode: this.elements.authModeToggle.checked ? 'entra' : 'key',
-            apiKey: this.elements.foundryKey.value.trim(),
-            clientId: this.elements.entraClientId.value.trim(),
-            tenantId: this.elements.entraTenantId.value.trim()
-        };
-
-        // Disable Save button initially (no changes yet)
-        this.elements.configSave.disabled = true;
-
-        // Update sign-in button state and help button visibility if in Entra ID mode
-        if (this.elements.authModeToggle.checked) {
-            this.updateSignInButtonState();
-            this.elements.entraHelpBtn.style.display = 'inline-flex';
-        } else {
-            this.elements.entraHelpBtn.style.display = 'none';
-        }
-
-        // Set focus to first input
-        setTimeout(() => {
-            this.elements.foundryEndpoint.focus();
-            this.setupModalFocusTrap(this.elements.configModal);
-        }, 100);
-    }
-
-    hideConfigModal() {
-        this.elements.configModal.style.display = 'none';
-        this.elements.configModal.setAttribute('aria-hidden', 'true');
-        this.removeModalFocusTrap();
-        this.currentModal = null;
-
-        // Clear initial config state
-        this.initialConfigState = null;
-
-        // Restore focus
-        if (this.lastFocusedElement) {
-            this.lastFocusedElement.focus();
-        } else {
-            this.elements.userInput.focus();
         }
     }
 
@@ -2408,33 +1501,6 @@ IMPORTANT: Follow these guidelines when responding:
     hideAboutModal() {
         this.elements.aboutModal.style.display = 'none';
         this.elements.aboutModal.setAttribute('aria-hidden', 'true');
-        this.removeModalFocusTrap();
-        this.currentModal = null;
-        // Restore focus to the element that opened the modal
-        if (this.lastFocusedElement) {
-            this.lastFocusedElement.focus();
-        } else {
-            this.elements.userInput.focus();
-        }
-    }
-
-    showEntraHelpModal() {
-        this.elements.entraHelpModal.style.display = 'flex';
-        this.currentModal = this.elements.entraHelpModal;
-        // Store the previously focused element
-        this.lastFocusedElement = document.activeElement;
-        // Announce modal to screen readers
-        this.elements.entraHelpModal.setAttribute('aria-hidden', 'false');
-        // Set focus to close button
-        setTimeout(() => {
-            this.elements.entraHelpModalClose.focus();
-            this.setupModalFocusTrap(this.elements.entraHelpModal);
-        }, 100);
-    }
-
-    hideEntraHelpModal() {
-        this.elements.entraHelpModal.style.display = 'none';
-        this.elements.entraHelpModal.setAttribute('aria-hidden', 'true');
         this.removeModalFocusTrap();
         this.currentModal = null;
         // Restore focus to the element that opened the modal

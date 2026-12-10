@@ -1,0 +1,14 @@
+{
+    "name": "ask-azure-worker",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "wrangler dev",
+        "deploy": "wrangler deploy",
+        "test": "node --test index.test.mjs ../worker-client.test.mjs",
+        "check": "wrangler deploy --dry-run"
+    },
+    "devDependencies": {
+        "wrangler": "^4.36.0"
+    }
+}
