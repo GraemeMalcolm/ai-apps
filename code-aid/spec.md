@@ -66,7 +66,9 @@ app does not preload additional scientific packages.
 
 Both pane dividers support dragging and arrow-key resizing (Shift for larger
 steps, Home/End for limits). The editor supports Tab indentation and Escape to
-move focus to its divider. On narrow screens, chat stacks below the code panes.
+move focus to its divider. Use the AI assistant header button to collapse it to
+the right edge, and the button there to expand it again. The conversation and
+pane size are retained. On narrow screens, chat stacks below the code panes.
 Dark mode is the default; the theme toolbar button switches all panes to light.
 
 Chat includes current editor code and bounded recent conversation history.
