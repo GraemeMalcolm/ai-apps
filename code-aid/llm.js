@@ -162,7 +162,7 @@ export class CodingModel {
         if (this.controller.signal.aborted) throw new DOMException("Response stopped.", "AbortError");
         await this.engine.createChatCompletion({
             messages, max_tokens: MAX_OUTPUT_TOKENS,
-            temperature: 0.2, top_k: 30, top_p: 0.85,
+            temperature: 0.5, top_k: 30, top_p: 0.85,
             penalty_repeat: 1.1, cache_prompt: false,
             abortSignal: this.controller.signal, stream: true,
             onData: (chunk) => {
