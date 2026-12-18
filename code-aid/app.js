@@ -33,6 +33,8 @@ function updateControls() {
     byId("stop-btn").hidden = !generating;
     byId("send-btn").hidden = generating;
     byId("load-model-btn").disabled = loadingModel || model.loading;
+    byId("load-model-btn").hidden = model.ready || generating;
+    byId("model-progress").hidden = !model.loading;
     byId("open-btn").disabled = opening;
 }
 

@@ -50,6 +50,14 @@ Phi 4-mini Q4_K_M using wllama v4. GPU acceleration falls back to CPU; known
 Qualcomm/Adreno precision issues disable GPU use. The app reuses Ask Anton's
 educational prompt moderation list. An internet connection is needed for initial
 runtime/model downloads; no prompts or editor code are sent to a model service.
+GPU loading uses 128-token batches and 32-token micro-batches to reduce GPU
+working memory and workload per submission; CPU batch settings remain at their
+runtime defaults. These settings mitigate, but cannot guarantee prevention of,
+GPU driver hangs.
+If the GPU runtime crashes during a response (for example, an Intel WebGPU device
+hang), the app discards the partial response, reloads the model on CPU, and retries
+once. GPU use remains disabled until the page is reloaded. Stop and New chat also
+cancel the retry; a CPU runtime crash exposes **Load AI model** again.
 
 The terminal uses PyScript 2026.3.1 in a fresh worker for each run. **Clear terminal**
 and **New script** terminate an active worker, including scripts awaiting input.
@@ -74,4 +82,5 @@ confirmation. Files are loaded and downloaded locally with the toolbar.
 Run the focused JavaScript tests from the repository root with
 `node --test code-aid/llm.test.mjs`. These test context budgeting, moderation,
 streaming cancellation, incomplete responses, and execution-code serialization
-without downloading a model.
+without downloading a model. They also cover GPU-crash recovery, cancellation
+during recovery, failed CPU reloads, and preventing repeated retries.
