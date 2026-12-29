@@ -9,7 +9,14 @@ Use standard Python where possible. Code runs in a browser PyScript terminal wit
 Do not claim you executed the code. Encourage the learner to review it. Decline harmful requests.`;
 
 export class CodingModel {
-    constructor(onStatus) {
+    // The options let sibling apps (such as code-aid-js) reuse this model for another language.
+    constructor(onStatus, {
+        systemPrompt = SYSTEM_PROMPT, language = "Python", fence = "python", maxOutputTokens = MAX_OUTPUT_TOKENS
+    } = {}) {
+        this.systemPrompt = systemPrompt;
+        this.language = language;
+        this.fence = fence;
+        this.maxOutputTokens = maxOutputTokens;
         this.onStatus = onStatus;
         this.engine = null;
         this.loading = false;
@@ -148,20 +155,20 @@ export class CodingModel {
         let finishReason = null;
         const current = {
             role: "user",
-            content: `${prompt}\n\nCurrent Python editor code (may be empty):\n\`\`\`python\n${code}\n\`\`\``
+            content: `${prompt}\n\nCurrent ${this.language} editor code (may be empty):\n\`\`\`${this.fence}\n${code}\n\`\`\``
         };
-        const messages = [{ role: "system", content: SYSTEM_PROMPT }, ...this.history, current];
+        const messages = [{ role: "system", content: this.systemPrompt }, ...this.history, current];
         // Budget using model tokens, reserving output and chat-template overhead.
         const countTokens = async () => (await this.engine.tokenize(messages.map((message) => message.content).join("\n"))).length + messages.length * 32;
-        while (await countTokens() > CONTEXT_SIZE - MAX_OUTPUT_TOKENS && messages.length > 2) {
+        while (await countTokens() > CONTEXT_SIZE - this.maxOutputTokens && messages.length > 2) {
             messages.splice(1, 2);
         }
-        if (await countTokens() > CONTEXT_SIZE - MAX_OUTPUT_TOKENS) {
+        if (await countTokens() > CONTEXT_SIZE - this.maxOutputTokens) {
             throw new Error("The prompt and editor code are too long for this local model. Shorten them and try again; no code was truncated.");
         }
         if (this.controller.signal.aborted) throw new DOMException("Response stopped.", "AbortError");
         await this.engine.createChatCompletion({
-            messages, max_tokens: MAX_OUTPUT_TOKENS,
+            messages, max_tokens: this.maxOutputTokens,
             temperature: 0.5, top_k: 30, top_p: 0.85,
             penalty_repeat: 1.1, cache_prompt: false,
             abortSignal: this.controller.signal, stream: true,
