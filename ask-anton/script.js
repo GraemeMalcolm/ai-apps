@@ -1015,6 +1015,34 @@ class AskAnton {
     // EVENT LISTENERS
     // ============================================================================
 
+    /** Show or hide the suggested prompts, remembering the user's choice. */
+    setupExampleToggle() {
+        const toggle = document.getElementById('example-toggle');
+        const buttons = document.getElementById('example-buttons');
+        const storageKey = 'askAnton.hideSuggestions';
+        const setHidden = (hidden) => {
+            buttons.hidden = hidden;
+            toggle.setAttribute('aria-expanded', String(!hidden));
+            toggle.textContent = `${hidden ? 'Show' : 'Hide'} suggested prompts`;
+        };
+
+        // Storage can be unavailable (e.g. blocked by privacy settings).
+        try {
+            setHidden(localStorage.getItem(storageKey) === 'true');
+        } catch (_) { }
+
+        toggle.addEventListener('click', () => {
+            const chat = this.elements.chatMessages;
+            const wasAtBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 5;
+            const hidden = !buttons.hidden;
+            setHidden(hidden);
+            if (wasAtBottom) this.scrollToBottom();
+            try {
+                localStorage.setItem(storageKey, String(hidden));
+            } catch (_) { }
+        });
+    }
+
     /** Bind all DOM event listeners. Called once from {@link initialize}. */
     setupEventListeners() {
         // Send button click
@@ -1140,6 +1168,8 @@ class AskAnton {
                 }
             }
         });
+
+        this.setupExampleToggle();
 
         // Example question buttons
         const exampleBtns = document.querySelectorAll('.example-btn');
