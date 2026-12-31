@@ -413,7 +413,39 @@ class AskAnton {
         }
     }
 
+    setupExampleToggle() {
+        const toggle = document.getElementById('example-toggle');
+        const buttons = document.getElementById('example-buttons');
+        const storageKey = 'askAzure.hideSuggestions';
+        const setHidden = (hidden) => {
+            buttons.hidden = hidden;
+            toggle.setAttribute('aria-expanded', String(!hidden));
+            toggle.textContent = `${hidden ? 'Show' : 'Hide'} suggested prompts`;
+        };
+
+        try {
+            setHidden(localStorage.getItem(storageKey) === 'true');
+        } catch (error) {
+            console.warn('Could not read the suggested prompts preference:', error);
+        }
+
+        toggle.addEventListener('click', () => {
+            const chat = this.elements.chatMessages;
+            const wasAtBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 5;
+            const hidden = !buttons.hidden;
+            setHidden(hidden);
+            if (wasAtBottom) this.scrollToBottom();
+            try {
+                localStorage.setItem(storageKey, String(hidden));
+            } catch (error) {
+                console.warn('Could not save the suggested prompts preference:', error);
+            }
+        });
+    }
+
     setupEventListeners() {
+        this.setupExampleToggle();
+
         // Send message or stop response
         this.elements.sendBtn.addEventListener('click', () => {
             if (this.isGenerating || this.isSpeaking) {

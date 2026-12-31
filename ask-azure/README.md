@@ -4,6 +4,9 @@ The static app talks only to a Cloudflare Worker for chat, speech recognition,
 and speech synthesis. The Worker calls your existing Microsoft Foundry and Azure
 Speech resources. Visitors do not provide Azure credentials.
 
+Visitors can hide or show the suggested prompts; their choice is remembered in
+the browser when local storage is available.
+
 The configured deployment is `graemesplace-worker` at
 <https://graemesplace-worker.graemesplace.workers.dev>, allowing the frontend origin
 `https://graememalcolm.github.io`. The public connection values are in `config.mjs`.
